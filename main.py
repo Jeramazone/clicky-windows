@@ -5,7 +5,6 @@ Boots Qt, spawns overlay+panel+tray, starts ambient mic listener, binds hotkey.
 
 import os
 import sys
-from pathlib import Path
 
 from PyQt6.QtWidgets import QApplication
 from PyQt6.QtCore import Qt
@@ -18,6 +17,7 @@ from ui.overlay import (
 )
 from hotkey import GlobalHotkeyMonitor, StopHotkey
 from companion_manager import CompanionManager
+from clicky_utils.paths import app_root, data_dir
 
 
 STATE_TO_CURSOR_MODE = {
@@ -184,9 +184,8 @@ def main():
 
     # Journal folder
     def _open_journal():
-        import os, subprocess
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        path = os.path.join(base, "Clicky")
+        import subprocess
+        path = str(data_dir())
         try:
             os.startfile(path)
         except Exception:
@@ -267,8 +266,7 @@ def main():
     def _save_diagnostics():
         import datetime, json, platform, traceback
         from ai import ollama_bootstrap as ob
-        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-        out = Path(base) / "Clicky" / f"diagnostics-{datetime.datetime.now():%Y%m%d-%H%M%S}.txt"
+        out = app_root() / f"diagnostics-{datetime.datetime.now():%Y%m%d-%H%M%S}.txt"
         try:
             providers_d = cfg.describe()
         except Exception:

@@ -17,7 +17,6 @@ Everything is sync httpx so it's safe to call from any thread.
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -28,6 +27,8 @@ from typing import Callable, List, Optional
 import httpx
 
 from config import cfg
+from clicky_utils.http import endpoint_ok_sync
+from clicky_utils.paths import data_file
 
 
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download/OllamaSetup.exe"
@@ -43,11 +44,7 @@ DEFAULT_VISION_MODEL = "qwen2.5vl:3b"        # ~3 GB
 def is_ollama_running(timeout: float = 1.5) -> bool:
     """Return True if the Ollama HTTP server is reachable."""
     base = cfg.ollama_host.rstrip("/")
-    try:
-        r = httpx.get(f"{base}/api/tags", timeout=timeout)
-        return r.status_code == 200
-    except Exception:
-        return False
+    return endpoint_ok_sync(f"{base}/api/tags", timeout=timeout)
 
 
 def is_ollama_installed() -> bool:
@@ -140,10 +137,7 @@ def pull_model(
 # ─── Installer download / run ─────────────────────────────────────────────────
 
 def _default_installer_path() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    d = Path(base) / "Clicky" / "downloads"
-    d.mkdir(parents=True, exist_ok=True)
-    return d / "OllamaSetup.exe"
+    return data_file("OllamaSetup.exe", "downloads")
 
 
 def download_ollama_installer(

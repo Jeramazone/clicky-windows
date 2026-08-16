@@ -1,11 +1,13 @@
-import base64
 from typing import AsyncIterator, List
 
 import httpx
 
 from ai.base_provider import BaseLLMProvider, Message
+from ai.message_builder import ollama_messages
 from ai.ollama_models_registry import is_vision_capable
 from config import cfg
+from clicky_utils.http import endpoint_ok
+from clicky_utils.streaming import dig, iter_ndjson
 
 
 class OllamaProvider(BaseLLMProvider):
@@ -44,16 +46,7 @@ class OllamaProvider(BaseLLMProvider):
         else:
             chosen = self._pick_model(bool(screenshots_b64))
 
-        messages = [{"role": "system", "content": system_prompt}]
-
-        for msg in history:
-            messages.append({"role": msg.role, "content": msg.content})
-
-        # Ollama passes images as base64 strings inside the message
-        user_msg: dict = {"role": "user", "content": user_text}
-        if screenshots_b64:
-            user_msg["images"] = screenshots_b64
-        messages.append(user_msg)
+        messages = ollama_messages(user_text, screenshots_b64, history, system_prompt)
 
         payload = {
             "model": chosen,
@@ -77,27 +70,15 @@ class OllamaProvider(BaseLLMProvider):
                         f"from Tray → Ollama."
                     )
                 response.raise_for_status()
-                import json
-                async for line in response.aiter_lines():
-                    if not line.strip():
-                        continue
-                    try:
-                        data = json.loads(line)
-                        chunk = data.get("message", {}).get("content", "")
-                        if chunk:
-                            yield chunk
-                        if data.get("done"):
-                            break
-                    except json.JSONDecodeError:
-                        continue
+                async for data in iter_ndjson(response):
+                    chunk = dig(data, "message", "content", default="")
+                    if chunk:
+                        yield chunk
+                    if data.get("done"):
+                        break
 
     async def health_check(self) -> bool:
-        try:
-            async with httpx.AsyncClient(timeout=5) as client:
-                r = await client.get(f"{self._base}/api/tags")
-                return r.status_code == 200
-        except Exception:
-            return False
+        return await endpoint_ok(f"{self._base}/api/tags")
 
     async def list_models(self) -> List[str]:
         """Return all installed model names (flat list)."""

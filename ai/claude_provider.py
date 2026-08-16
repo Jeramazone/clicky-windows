@@ -3,6 +3,7 @@ from typing import AsyncIterator, List
 import anthropic
 
 from ai.base_provider import BaseLLMProvider, Message
+from ai.message_builder import anthropic_messages
 from config import cfg
 
 DEFAULT_MODEL = "claude-sonnet-4-6"
@@ -24,26 +25,7 @@ class ClaudeProvider(BaseLLMProvider):
     ) -> AsyncIterator[str]:
         model = model or DEFAULT_MODEL
 
-        messages = []
-
-        # Inject conversation history
-        for msg in history:
-            messages.append({"role": msg.role, "content": msg.content})
-
-        # Build current user message with optional screenshots
-        content: list = []
-        for i, img_b64 in enumerate(screenshots_b64):
-            content.append({
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": "image/jpeg",
-                    "data": img_b64,
-                },
-            })
-
-        content.append({"type": "text", "text": user_text})
-        messages.append({"role": "user", "content": content})
+        messages = anthropic_messages(user_text, screenshots_b64, history)
 
         async with self._client.messages.stream(
             model=model,

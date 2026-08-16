@@ -3,6 +3,7 @@ from typing import AsyncIterator, List
 from openai import AsyncOpenAI
 
 from ai.base_provider import BaseLLMProvider, Message
+from ai.message_builder import openai_messages
 from config import cfg
 
 DEFAULT_MODEL = "gpt-4o"
@@ -24,19 +25,9 @@ class OpenAIProvider(BaseLLMProvider):
     ) -> AsyncIterator[str]:
         model = model or DEFAULT_MODEL
 
-        messages = [{"role": "system", "content": system_prompt}]
-
-        for msg in history:
-            messages.append({"role": msg.role, "content": msg.content})
-
-        content: list = []
-        for img_b64 in screenshots_b64:
-            content.append({
-                "type": "image_url",
-                "image_url": {"url": f"data:image/jpeg;base64,{img_b64}", "detail": "high"},
-            })
-        content.append({"type": "text", "text": user_text})
-        messages.append({"role": "user", "content": content})
+        messages = openai_messages(
+            user_text, screenshots_b64, history, system_prompt, image_detail="high"
+        )
 
         stream = await self._client.chat.completions.create(
             model=model,

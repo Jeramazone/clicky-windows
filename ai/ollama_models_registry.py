@@ -13,6 +13,8 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
+from clicky_utils.streaming import iter_ndjson
+
 
 @dataclass(frozen=True)
 class OllamaRec:
@@ -136,14 +138,7 @@ async def pull_model(name: str, host: str, on_progress=None) -> bool:
             ) as r:
                 if r.status_code >= 400:
                     return False
-                import json as _json
-                async for line in r.aiter_lines():
-                    if not line.strip():
-                        continue
-                    try:
-                        msg = _json.loads(line)
-                    except Exception:
-                        continue
+                async for msg in iter_ndjson(r):
                     if on_progress:
                         try:
                             on_progress(msg.get("status", ""))
