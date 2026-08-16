@@ -66,6 +66,19 @@ def _data_dir() -> Path:
     return d
 
 
+def _write_private(path: Path, text: str) -> None:
+    """Write a file only the current user can read (0600 where supported)."""
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+    finally:
+        try:
+            os.chmod(str(path), 0o600)
+        except OSError:
+            pass
+
+
 def _token_path() -> Path:
     return _data_dir() / "github_token.json"
 
@@ -162,7 +175,7 @@ async def device_login(open_browser: bool = True,
             body = r.json()
             if "access_token" in body:
                 token = body["access_token"]
-                _token_path().write_text(json.dumps({"access_token": token}))
+                _write_private(_token_path(), json.dumps({"access_token": token}))
                 _log_login(f"✅ Signed in after {poll_count} polls. Token saved.")
                 print("✅  Signed in. Token saved to", _token_path())
                 # Eagerly fetch the model list so the panel reflects what

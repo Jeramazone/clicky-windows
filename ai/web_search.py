@@ -14,7 +14,9 @@ signal-to-noise, faster, cleaner summaries).
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import re
+import socket
 from html import unescape
 from typing import List, Tuple
 from urllib.parse import quote_plus, unquote, urlparse, parse_qs
@@ -32,6 +34,8 @@ MAX_PAGES = 3
 PAGE_CHAR_BUDGET = 1400            # per-page excerpt size
 OVERALL_CHAR_BUDGET = 5500         # cap on the whole context block
 FETCH_TIMEOUT = 6.0
+MAX_PAGE_BYTES = 2 * 1024 * 1024   # hard cap on a fetched page
+MAX_REDIRECTS = 3
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -265,15 +269,64 @@ _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 
 
+def _is_public_http_url(url: str) -> bool:
+    """True for http(s) URLs whose host resolves outside private/loopback ranges.
+
+    Search results are attacker-influenced input, so a result pointing at
+    localhost or a LAN address must not be fetched.
+    """
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(parsed.hostname, parsed.port or
+                                   (443 if parsed.scheme == "https" else 80),
+                                   proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        return False
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or
+                ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return False
+    return True
+
+
 async def _fetch_text(client: httpx.AsyncClient, url: str) -> str:
     try:
-        r = await client.get(url)
-        if r.status_code >= 400:
-            return ""
-        ctype = r.headers.get("content-type", "")
-        if "html" not in ctype and "text" not in ctype:
-            return ""
-        return _html_to_text(r.text)
+        # Follow redirects manually so every hop is re-validated, and stream the
+        # body so an oversized page is cut off instead of buffered whole.
+        for _ in range(MAX_REDIRECTS + 1):
+            if not await asyncio.to_thread(_is_public_http_url, url):
+                return ""
+            async with client.stream("GET", url, follow_redirects=False) as r:
+                if r.is_redirect:
+                    nxt = r.headers.get("location")
+                    if not nxt:
+                        return ""
+                    url = str(r.url.join(nxt))
+                    continue
+                if r.status_code >= 400:
+                    return ""
+                ctype = r.headers.get("content-type", "")
+                if "html" not in ctype and "text" not in ctype:
+                    return ""
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in r.aiter_bytes(64 * 1024):
+                    chunks.append(chunk)
+                    size += len(chunk)
+                    if size >= MAX_PAGE_BYTES:
+                        break
+                body = b"".join(chunks)[:MAX_PAGE_BYTES]
+                return _html_to_text(body.decode(r.encoding or "utf-8", "replace"))
+        return ""
     except Exception:
         return ""
 

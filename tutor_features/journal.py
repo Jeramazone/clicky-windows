@@ -38,7 +38,16 @@ def _db_path() -> Path:
 
 
 def _connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(_db_path())
+    path = _db_path()
+    existed = path.exists()
+    conn = sqlite3.connect(path)
+    if not existed:
+        # Entries are verbatim Q&A about the user's screen — keep the db
+        # readable only by its owner.
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     conn.execute("""
         CREATE TABLE IF NOT EXISTS entries (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
