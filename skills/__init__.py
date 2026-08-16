@@ -25,6 +25,10 @@ import sys
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 # Skill dict shape (for type hints — using TypedDict would be stricter)
 # {
 #     "name":        str,
@@ -68,20 +72,24 @@ def _try_import(path: Path) -> None:
             f"clicky_skill_{path.stem}", str(path)
         )
         if not spec or not spec.loader:
+            log.warning("Skill %s is not importable — skipped", path)
             return
         mod = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = mod
         spec.loader.exec_module(mod)
         skill = getattr(mod, "SKILL", None)
         if not isinstance(skill, dict):
+            log.warning("Skill %s has no SKILL dict — skipped", path)
             return
         if not all(k in skill for k in ("name", "trigger", "handler")):
+            log.warning("Skill %s is missing name/trigger/handler — skipped", path)
             return
         skill.setdefault("description", "")
         skill["_compiled"] = re.compile(skill["trigger"], re.IGNORECASE)
         _loaded.append(skill)
     except Exception as e:
         # Don't let one bad skill kill startup. Log and skip.
+        log.exception("Failed to load skill %s", path)
         print(f"[skills] failed to load {path}: {e}")
 
 

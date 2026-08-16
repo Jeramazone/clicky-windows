@@ -10,6 +10,10 @@ import ctypes
 import re
 from ctypes import wintypes
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 
 # ── Active-window title (for per-app context memory) ─────────────────────────
 
@@ -24,6 +28,8 @@ def active_window_title() -> str:
         u.GetWindowTextW(hwnd, buf, n + 1)
         return buf.value or ""
     except Exception:
+        # Called once per turn; non-Windows or a locked desktop lands here.
+        log.debug("Could not read the active window title", exc_info=True)
         return ""
 
 

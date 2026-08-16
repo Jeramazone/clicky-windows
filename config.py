@@ -4,6 +4,10 @@ from pathlib import Path
 from typing import Optional
 from dotenv import load_dotenv
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 # Load env files in priority order. .env.local overrides .env (Next.js convention,
 # which is how many users — including this one — keep their real keys).
 _HERE = Path(__file__).parent
@@ -60,7 +64,8 @@ class Config:
             if _gh_ok():
                 return "copilot"
         except Exception:
-            pass
+            # Called on every query — debug keeps the log readable.
+            log.debug("Copilot auth check failed", exc_info=True)
         if self.google_api_key:
             return "gemini"
         return "ollama"
@@ -77,7 +82,7 @@ class Config:
             if _gh_ok():
                 out.append("copilot")
         except Exception:
-            pass
+            log.debug("Copilot auth check failed", exc_info=True)
         if self.google_api_key:
             out.append("gemini")
         out.append("ollama")   # always available if the daemon is running

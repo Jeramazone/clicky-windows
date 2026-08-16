@@ -16,6 +16,10 @@ import numpy as np
 import sounddevice as sd
 import av
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 
 # Single global flag — flipping this stops every active playback in this process
 _stop_event = threading.Event()
@@ -27,7 +31,9 @@ def stop_audio() -> None:
     try:
         sd.stop()                # boots the underlying PortAudio stream
     except Exception:
-        pass
+        # Nothing playing, or the device vanished — the flag alone still stops
+        # the chunked loop.
+        log.debug("sd.stop() failed", exc_info=True)
 
 
 def _arm_audio() -> None:
@@ -83,6 +89,7 @@ def _blocking_play_chunked(pcm: np.ndarray, sr: int) -> None:
     except Exception:
         # Fallback: play everything in one shot. Less responsive to stop, but
         # never silently fails on weird devices.
+        log.warning("Chunked playback failed — retrying one-shot", exc_info=True)
         try:
             sd.play(pcm.flatten(), samplerate=sr)
             # Poll the stop event during wait
@@ -91,8 +98,9 @@ def _blocking_play_chunked(pcm: np.ndarray, sr: int) -> None:
                     sd.stop()
                     return
                 sd.sleep(50)
-        except Exception:
-            pass
+        except Exception as e:
+            log.exception("Audio playback failed")
+            raise RuntimeError(f"audio playback failed: {e}") from e
 
 
 async def play_mp3_async(mp3_bytes: bytes) -> None:

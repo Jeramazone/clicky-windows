@@ -28,7 +28,9 @@ from typing import Callable, List, Optional
 import httpx
 
 from config import cfg
+from clicky_logging import get_logger
 
+log = get_logger(__name__)
 
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download/OllamaSetup.exe"
 
@@ -46,7 +48,9 @@ def is_ollama_running(timeout: float = 1.5) -> bool:
     try:
         r = httpx.get(f"{base}/api/tags", timeout=timeout)
         return r.status_code == 200
-    except Exception:
+    except Exception as e:
+        # Expected when Ollama simply isn't started — debug keeps the log clean.
+        log.debug("Ollama not reachable at %s: %s", base, e)
         return False
 
 
@@ -64,6 +68,7 @@ def list_installed_models() -> List[str]:
         data = r.json()
         return [m.get("name", "") for m in data.get("models", []) if m.get("name")]
     except Exception:
+        log.warning("Could not list installed Ollama models", exc_info=True)
         return []
 
 
@@ -110,6 +115,7 @@ def pull_model(
                 try:
                     msg = json.loads(line)
                 except Exception:
+                    log.debug("Skipped malformed pull-progress line: %r", line)
                     continue
 
                 status = msg.get("status", "")
@@ -119,19 +125,21 @@ def pull_model(
                 if total and done:
                     try:
                         pct = (float(done) / float(total)) * 100.0
-                    except Exception:
+                    except (TypeError, ValueError):
+                        log.debug("Bad pull-progress numbers: %r / %r", done, total)
                         pct = 0.0
 
                 if on_progress:
                     try:
                         on_progress(status, pct)
                     except Exception:
-                        pass
+                        log.warning("Pull progress callback raised", exc_info=True)
 
                 if status == "success":
                     return True
         return True
     except Exception as e:
+        log.exception("Ollama pull of %s failed", name)
         if on_progress:
             on_progress(f"error: {e}", 0.0)
         return False
@@ -166,7 +174,8 @@ def download_ollama_installer(
                     try:
                         on_progress((downloaded / total) * 100.0)
                     except Exception:
-                        pass
+                        log.warning("Download progress callback raised",
+                                    exc_info=True)
 
     tmp.replace(target)
     return target

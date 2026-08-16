@@ -21,6 +21,10 @@ import threading
 import time
 from typing import Callable, Optional
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 
 class WorkflowCapture:
     def __init__(self):
@@ -38,6 +42,7 @@ class WorkflowCapture:
         try:
             from pynput import mouse, keyboard   # type: ignore
         except ImportError:
+            log.warning("Workflow capture unavailable: install pynput")
             return False
         self._events = []
         self._t0 = time.monotonic()
@@ -75,7 +80,7 @@ class WorkflowCapture:
                 if li:
                     li.stop()
             except Exception:
-                pass
+                log.warning("Stopping input listener failed", exc_info=True)
         return list(self._events)
 
     def summarise(self) -> str:

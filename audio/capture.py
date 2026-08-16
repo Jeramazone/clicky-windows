@@ -4,6 +4,10 @@ from typing import Callable, Optional
 import numpy as np
 import sounddevice as sd
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 SAMPLE_RATE = 16000
 CHANNELS    = 1
 BLOCK_SIZE  = 1024
@@ -45,7 +49,7 @@ class MicCapture:
                 self._stream.stop()
                 self._stream.close()
             except Exception:
-                pass
+                log.warning("Closing mic capture stream failed", exc_info=True)
             self._stream = None
 
     def _callback(self, indata: np.ndarray, frames: int, time_info, status):

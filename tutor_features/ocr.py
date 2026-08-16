@@ -22,6 +22,10 @@ from typing import Optional
 
 from PIL import Image
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 OCR_TRIGGER_RE = re.compile(
     r"\b(read|what does|what is|recite)\s+"
     r"(it|that|this|the\s+(text|line|error|message|code|cell|paragraph))\b",
@@ -38,14 +42,18 @@ def run_ocr(jpeg_bytes: bytes) -> str:
     try:
         import pytesseract   # type: ignore
     except ImportError:
+        log.info("OCR skipped: pytesseract is not installed")
         return ""
     try:
         img = Image.open(io.BytesIO(jpeg_bytes))
         text = pytesseract.image_to_string(img)
         return (text or "").strip()
     except pytesseract.TesseractNotFoundError:
+        # Configuration problem, not a transient one — worth an explicit hint.
+        log.warning("OCR skipped: Tesseract binary not found on PATH")
         return ""
     except Exception:
+        log.warning("OCR failed", exc_info=True)
         return ""
 
 

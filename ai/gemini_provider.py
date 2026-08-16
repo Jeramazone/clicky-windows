@@ -9,7 +9,10 @@ from typing import AsyncIterator, List
 import httpx
 
 from ai.base_provider import BaseLLMProvider, Message
+from clicky_logging import get_logger
 from config import cfg
+
+log = get_logger(__name__)
 
 DEFAULT_MODEL = "gemini-2.5-flash"
 STREAM_URL = (
@@ -83,4 +86,5 @@ class GeminiProvider(BaseLLMProvider):
                 )
                 return r.status_code == 200
         except Exception:
+            log.warning("Gemini health check failed", exc_info=True)
             return False

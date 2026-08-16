@@ -17,6 +17,9 @@ import numpy as np
 import sounddevice as sd
 
 from audio.capture import pcm16_to_wav, SAMPLE_RATE
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
 
 
 class Mode(Enum):
@@ -103,7 +106,7 @@ class AmbientListener:
                 self._stream.stop()
                 self._stream.close()
             except Exception:
-                pass
+                log.warning("Closing mic stream failed", exc_info=True)
             self._stream = None
 
     def start_recording(self) -> None:
@@ -205,7 +208,9 @@ class AmbientListener:
             if any(w in text for w in WAKE_WORDS):
                 self._on_wake()
         except Exception:
-            pass
+            # Runs once per speech segment; a persistent failure here means
+            # wake-word detection is dead, so it must be visible in the log.
+            log.warning("Wake-word check failed", exc_info=True)
         finally:
             self._wake_inflight = False
 

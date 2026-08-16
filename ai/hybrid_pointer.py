@@ -143,6 +143,8 @@ def _find_via_uia(query: str, min_score: float = 0.5) -> Optional[Target]:
                     if aid:
                         score = max(score, _score_match(query, aid, ctrl_type) * 0.8)
                 except Exception:
+                    # Per-node property read, up to MAX_NODES times per scan —
+                    # logging each miss would flood the log for no gain.
                     pass
             if score >= min_score and (best is None or score > best[0]):
                 best = (score, node)

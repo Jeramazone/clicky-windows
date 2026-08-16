@@ -3,7 +3,10 @@ from typing import AsyncIterator, List
 import anthropic
 
 from ai.base_provider import BaseLLMProvider, Message
+from clicky_logging import get_logger
 from config import cfg
+
+log = get_logger(__name__)
 
 DEFAULT_MODEL = "claude-sonnet-4-6"
 MAX_TOKENS = 1024
@@ -59,4 +62,5 @@ class ClaudeProvider(BaseLLMProvider):
             await self._client.models.list()
             return True
         except Exception:
+            log.warning("Claude health check failed", exc_info=True)
             return False

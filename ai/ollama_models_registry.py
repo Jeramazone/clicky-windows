@@ -13,6 +13,10 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 
 @dataclass(frozen=True)
 class OllamaRec:
@@ -135,6 +139,8 @@ async def pull_model(name: str, host: str, on_progress=None) -> bool:
                 "POST", url, json={"name": name, "stream": True},
             ) as r:
                 if r.status_code >= 400:
+                    log.warning("Ollama pull of %s rejected with HTTP %s",
+                                name, r.status_code)
                     return False
                 import json as _json
                 async for line in r.aiter_lines():
@@ -143,14 +149,19 @@ async def pull_model(name: str, host: str, on_progress=None) -> bool:
                     try:
                         msg = _json.loads(line)
                     except Exception:
+                        log.debug("Skipped malformed pull line: %r", line)
                         continue
                     if on_progress:
                         try:
                             on_progress(msg.get("status", ""))
                         except Exception:
-                            pass
+                            log.warning("Pull progress callback raised",
+                                        exc_info=True)
                     if msg.get("error"):
+                        log.error("Ollama pull of %s failed: %s",
+                                  name, msg["error"])
                         return False
                 return True
     except Exception:
+        log.exception("Ollama pull of %s failed", name)
         return False

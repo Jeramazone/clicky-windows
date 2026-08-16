@@ -18,7 +18,9 @@ import httpx
 from PIL import Image
 
 from config import cfg
+from clicky_logging import get_logger
 
+log = get_logger(__name__)
 
 # Anthropic-recommended Computer Use resolutions (matched by aspect ratio)
 _CU_RESOLUTIONS = (
@@ -143,9 +145,12 @@ async def detect_element(
         async with httpx.AsyncClient(timeout=15) as client:
             r = await client.post(_API_URL, json=body, headers=headers)
             if r.status_code >= 400:
+                log.warning("Element locator API returned HTTP %s: %s",
+                            r.status_code, r.text[:200])
                 return None
             data = r.json()
     except Exception:
+        log.warning("Element locator request failed", exc_info=True)
         return None
 
     # Find a tool_use block with coordinate
