@@ -4,6 +4,21 @@ How to verify every feature works. Go top-to-bottom; each section is independent
 
 ---
 
+## Unit tests
+
+The manual checks below cover the end-to-end behaviour. The pure-logic layer
+(intent classification, config resolution, journal/spaced repetition, model
+registries, search parsing, coordinate mapping) is covered by an offline unit
+suite — no API keys, no network, no Windows APIs, no PyQt:
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest                              # run the suite
+python -m pytest --cov=. --cov-report=term-missing   # with coverage
+```
+
+---
+
 ## 0. Prerequisites
 
 ```bash

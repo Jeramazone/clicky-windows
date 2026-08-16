@@ -6,6 +6,11 @@ __pycache__/
 .venv/
 venv/
 
+# Test artefacts
+.pytest_cache/
+.coverage
+htmlcov/
+
 # Environment / secrets
 .env
 .env.local
