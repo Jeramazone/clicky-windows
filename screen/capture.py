@@ -25,6 +25,10 @@ import mss
 import mss.tools
 from PIL import Image
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 
 @dataclass
 class ScreenShot:
@@ -62,6 +66,8 @@ def _query_dpi_scale() -> float:
         # Fallback: ratio of GetSystemMetrics(physical) vs (logical)
         return 1.0
     except Exception:
+        # A wrong scale misplaces the pointer overlay, so make it visible.
+        log.warning("DPI query failed — assuming 100%% scaling", exc_info=True)
         return 1.0
 
 

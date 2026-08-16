@@ -16,6 +16,9 @@ from ui.design import (
     SURFACE, TEXT_SECONDARY, BORDER, ANIM_FAST_MS
 )
 from config import cfg
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
 
 
 class AppState(Enum):
@@ -109,6 +112,8 @@ def _copilot_model_choices() -> list[tuple[str, str]]:
             cached_models, sorted_model_ids, model_label,
         )
     except Exception:
+        log.warning("Copilot provider unavailable — using the fallback model list",
+                    exc_info=True)
         return [("gpt-4o-mini", "gpt-4o-mini  (free)")]
     out = []
     for mid in sorted_model_ids():
@@ -291,6 +296,8 @@ class CompanionPanel(QWidget):
                         label += "  (no vision)"
                     self._model_combo.addItem(label, userData=m["id"])
             except Exception:
+                log.warning("Could not list %s models — offering 'default'",
+                            provider, exc_info=True)
                 self._model_combo.addItem("default", userData="default")
         else:   # ollama
             self._model_combo.addItem(cfg.ollama_model, userData=cfg.ollama_model)

@@ -28,7 +28,10 @@ from PyQt6.QtWidgets import (
 )
 
 from ai import ollama_bootstrap as ob
+from clicky_logging import get_logger
 from config import cfg
+
+log = get_logger(__name__)
 
 
 # Marker file: the wizard skips itself if this exists.
@@ -46,8 +49,9 @@ def setup_already_ran() -> bool:
 def mark_setup_complete() -> None:
     try:
         _flag_path().write_text("ok")
-    except Exception:
-        pass
+    except OSError:
+        # Non-fatal: the wizard will simply offer itself again next launch.
+        log.warning("Could not write the setup-complete flag", exc_info=True)
 
 
 # ─── Wizard ───────────────────────────────────────────────────────────────────
@@ -290,6 +294,7 @@ class SetupWizard(QDialog):
                         "or open Ollama from the Start menu, then re-run setup."
                     )
             except Exception as e:
+                log.exception("Ollama install from the setup wizard failed")
                 self.finished_signal.emit(False, f"Install failed: {e}")
 
         self._worker = threading.Thread(target=_worker, daemon=True)

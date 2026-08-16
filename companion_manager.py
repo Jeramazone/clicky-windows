@@ -11,10 +11,12 @@ import re
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import List, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from clicky_logging import get_logger
 from config import cfg
 from ai.base_provider import BaseLLMProvider, Message
 from audio.ambient_listener import AmbientListener
@@ -31,6 +33,8 @@ from tutor_features import (
     multilang, workflow_capture, collab,
 )
 import skills as skills_pkg
+
+log = get_logger(__name__)
 
 
 def _build_system_prompt(
@@ -251,6 +255,8 @@ class CompanionManager(QObject):
         self._ocr_enabled = True           # use Tesseract for fine print
         self._last_response = ""           # for "say it again" voice command
         self._attached_docs: list[tuple[str, str]] = []   # (filename, text)
+        # Journal writes happen every turn — warn the user once, then log only
+        self._journal_error_reported = False
 
         # Optional subsystems (lazy-init to keep startup fast)
         self._recorder: Optional[lesson_recorder.LessonRecorder] = None
@@ -261,7 +267,8 @@ class CompanionManager(QObject):
         try:
             skills_pkg.load_all()
         except Exception:
-            pass
+            # Signals aren't connected yet, so the log is the only channel here.
+            log.exception("Failed to load user skills")
 
         # Always-on ambient listener
         self._listener = AmbientListener(
@@ -279,6 +286,7 @@ class CompanionManager(QObject):
         try:
             self._listener.start()
         except Exception as e:
+            log.exception("Microphone start failed")
             self.sig_error.emit(f"Mic error: {e}")
         # Sleep/wake watchdog — restarts mic + loop after system resume
         self._start_sleep_watchdog()
@@ -293,8 +301,12 @@ class CompanionManager(QObject):
             for prov, count in results.items():
                 if count > 0:
                     self.sig_models_refreshed.emit(prov, count)
+                elif count < 0:
+                    # refresh_all_stale() uses -1 to signal a failed provider.
+                    log.warning("Startup model refresh failed for %s", prov)
         except Exception:
-            pass   # silent — not user-facing on startup
+            # Not user-facing on startup — the cached/fallback list still works.
+            log.warning("Startup model-cache refresh failed", exc_info=True)
 
     def shutdown(self):
         # Kill any audio that was playing when the user clicked Quit
@@ -302,7 +314,7 @@ class CompanionManager(QObject):
             from audio.playback import stop_audio
             stop_audio()
         except Exception:
-            pass
+            log.warning("Stopping audio during shutdown failed", exc_info=True)
         self._listener.stop()
         if self._loop and self._loop.is_running():
             self._loop.call_soon_threadsafe(self._loop.stop)
@@ -339,11 +351,12 @@ class CompanionManager(QObject):
         try:
             self._listener.stop()
         except Exception:
-            pass
+            log.warning("Stopping mic before resume restart failed", exc_info=True)
         time.sleep(1.0)   # give Windows audio stack time to reinit
         try:
             self._listener.start()
         except Exception as e:
+            log.exception("Microphone restart after sleep failed")
             self.sig_error.emit(f"Mic restart after sleep failed: {e}")
 
         # 2. If the asyncio loop thread died, restart it
@@ -439,7 +452,20 @@ class CompanionManager(QObject):
         try:
             self.sig_audio_level.emit(rms)
         except Exception:
-            pass   # never crash the sounddevice audio thread
+            # Never crash the sounddevice audio thread; this fires per audio
+            # block so keep it at debug level.
+            log.debug("Dropped audio-level update", exc_info=True)
+
+    async def _speak(self, text: str) -> None:
+        """Speak through TTS. Cancellation (Esc / stop) stays silent, but a real
+        failure is logged and surfaced — a mute Clicky used to look like a hang."""
+        try:
+            await self._get_tts().speak(text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.exception("TTS playback failed")
+            self.sig_error.emit(f"Voice playback failed: {e}")
 
     # ── Capture flow ──────────────────────────────────────────────────────────
 
@@ -491,10 +517,7 @@ class CompanionManager(QObject):
                 self.sig_response_chunk.emit(self._last_response)
                 self.sig_response_done.emit(self._last_response)
                 self._emit_state(AppState.SPEAKING)
-                try:
-                    await self._get_tts().speak(self._last_response)
-                except Exception:
-                    pass
+                await self._speak(self._last_response)
                 self._emit_state(AppState.IDLE)
                 return
 
@@ -522,6 +545,7 @@ class CompanionManager(QObject):
                         await self._reply_local(msg)
                     return
             except Exception as e:
+                log.exception("User skill raised")
                 self.sig_error.emit(f"Skill error: {e}")
 
             # 2. Screen capture — skipped if sensitive window (password manager etc.)
@@ -572,6 +596,8 @@ class CompanionManager(QObject):
                         llm_provider=self._get_llm(),
                     )
                 except Exception:
+                    log.warning("Hybrid pointer failed — falling back to vision",
+                                exc_info=True)
                     target = None
 
                 if target is not None and target.source in ("uia", "ocr"):
@@ -614,6 +640,8 @@ class CompanionManager(QObject):
                         ))
                     except Exception:
                         # Universal locator should never crash the main flow
+                        log.warning("Universal locator could not start",
+                                    exc_info=True)
                         locate_task = None
 
             search_results = ""
@@ -621,6 +649,8 @@ class CompanionManager(QObject):
                 try:
                     search_results = await search_task or ""
                 except Exception:
+                    log.warning("Web search failed — answering without it",
+                                exc_info=True)
                     search_results = ""
 
             detected = None
@@ -629,6 +659,8 @@ class CompanionManager(QObject):
                 try:
                     detected = await locate_task
                 except Exception:
+                    log.warning("Element locator failed — no pointing this turn",
+                                exc_info=True)
                     detected = None
             if detected:
                 # Short label guess — first noun phrase after "the"/"where"
@@ -657,7 +689,8 @@ class CompanionManager(QObject):
                     if txt:
                         ocr_extra = ocr.format_for_prompt(txt)
                 except Exception:
-                    pass
+                    log.warning("OCR pass failed — continuing without it",
+                                exc_info=True)
 
             # Attached documents (drag-dropped PDFs etc.)
             doc_extra = ""
@@ -744,8 +777,11 @@ class CompanionManager(QObject):
                         provider=cfg.llm_provider(),
                         model=self._current_model or "",
                     )
-                except Exception:
-                    pass
+                except Exception as e:
+                    log.exception("Journal write failed")
+                    if not self._journal_error_reported:
+                        self._journal_error_reported = True
+                        self.sig_error.emit(f"Journal write failed: {e}")
 
             # Lesson recorder gets the Q&A in transcript.md
             if self._recorder and self._recorder.is_recording:
@@ -759,7 +795,7 @@ class CompanionManager(QObject):
                         "type": "qa", "q": transcript, "a": clean,
                     })
                 except Exception:
-                    pass
+                    log.warning("Collab broadcast failed", exc_info=True)
 
             # 7. TTS — hold the point visible while we speak. Switch voice
             # to match the user's language for multilingual mode.
@@ -771,14 +807,15 @@ class CompanionManager(QObject):
                     if hasattr(tts, "set_voice"):
                         tts.set_voice(multilang.voice_for(lang_code))
                 except Exception:
-                    pass
+                    log.warning("Could not switch TTS voice to %s", lang_code,
+                                exc_info=True)
             self._emit_state(AppState.SPEAKING)
-            try:
-                await self._get_tts().speak(clean)
-            except asyncio.CancelledError:
-                pass
+            await self._speak(clean)
 
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
+            log.exception("Turn failed")
             self.sig_error.emit(str(e))
 
         finally:
@@ -792,10 +829,7 @@ class CompanionManager(QObject):
         self.sig_response_done.emit(msg)
         self._last_response = msg
         self._emit_state(AppState.SPEAKING)
-        try:
-            await self._get_tts().speak(msg)
-        except Exception:
-            pass
+        await self._speak(msg)
         self._emit_state(AppState.IDLE)
 
     async def _spaced_review(self):
@@ -814,7 +848,7 @@ class CompanionManager(QObject):
         try:
             journal.mark_reviewed(int(entry["id"]), correct=True)
         except Exception:
-            pass
+            log.exception("Could not reschedule journal entry %s", entry.get("id"))
         await self._reply_local(msg)
 
     async def _advance_lesson_step(self, ak: str):
@@ -833,10 +867,7 @@ class CompanionManager(QObject):
         self.sig_response_chunk.emit(msg)
         self.sig_response_done.emit(msg)
         self._emit_state(AppState.SPEAKING)
-        try:
-            await self._get_tts().speak(msg)
-        except Exception:
-            pass
+        await self._speak(msg)
         self._emit_state(AppState.IDLE)
 
     def _parse_points(self, text: str):
@@ -879,14 +910,14 @@ class CompanionManager(QObject):
                 if cache_is_stale():
                     self._submit(self._refresh_copilot_models())
             except Exception:
-                pass
+                log.warning("Could not check Copilot model cache", exc_info=True)
         elif name in ("claude", "openai", "gemini"):
             try:
                 from ai.model_registry import cache_is_stale as _stale
                 if _stale(name):
                     self._submit(self._refresh_one_model_list(name))
             except Exception:
-                pass
+                log.warning("Could not check %s model cache", name, exc_info=True)
         elif name == "ollama":
             # Surface installed models in the tray immediately
             self.refresh_ollama_models()
@@ -897,6 +928,7 @@ class CompanionManager(QObject):
             ms = await refresh(provider)
             self.sig_models_refreshed.emit(provider, len(ms))
         except Exception as e:
+            log.exception("%s model refresh failed", provider)
             self.sig_error.emit(f"{provider} model refresh failed: {e}")
 
     def refresh_copilot_models(self):
@@ -909,6 +941,7 @@ class CompanionManager(QObject):
             models = await refresh_models_to_cache()
             self.sig_copilot_models_done.emit(len(models))
         except Exception as e:
+            log.exception("Copilot model refresh failed")
             self.sig_error.emit(f"Copilot model refresh failed: {e}")
 
     # ── Ollama model management ──────────────────────────────────────────────
@@ -923,6 +956,7 @@ class CompanionManager(QObject):
             classified = await OllamaProvider().list_models_classified()
             self.sig_ollama_models.emit(classified)
         except Exception as e:
+            log.exception("Ollama model list failed")
             self.sig_error.emit(f"Ollama model list failed: {e}")
 
     def set_ollama_model(self, kind: str, name: str):
@@ -999,11 +1033,11 @@ class CompanionManager(QObject):
                 self.sig_response_chunk.emit(chunk)
             self.sig_response_done.emit(full)
             self._emit_state(AppState.SPEAKING)
-            try:
-                await self._get_tts().speak(full)
-            except Exception:
-                pass
+            await self._speak(full)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
+            log.exception("Quiz start failed")
             self.sig_error.emit(f"Quiz start failed: {e}")
         finally:
             self._emit_state(AppState.IDLE)
@@ -1027,10 +1061,12 @@ class CompanionManager(QObject):
     # ── Attached documents (drag-drop on panel) ──────────────────────────────
 
     def attach_document(self, path: str) -> bool:
-        text = pdf_context.extract_text(path)
-        if not text.strip():
+        try:
+            text = pdf_context.extract_text(path)
+        except pdf_context.DocumentReadError as e:
+            log.warning("Could not attach %s: %s", path, e)
+            self.sig_error.emit(f"Couldn't read {Path(path).name}: {e}")
             return False
-        from pathlib import Path
         self._attached_docs.append((Path(path).name, text))
         # Cap context — most recent 3 docs
         self._attached_docs = self._attached_docs[-3:]
@@ -1097,8 +1133,9 @@ class CompanionManager(QObject):
             tts = self._get_tts()
             if hasattr(tts, "set_voice"):
                 tts.set_voice(voice)
-        except Exception:
-            pass
+        except Exception as e:
+            log.exception("Could not set TTS voice to %s", voice)
+            self.sig_error.emit(f"Could not switch voice: {e}")
 
     # ── Toggle setters for the rest of the new features ──────────────────────
 
@@ -1125,14 +1162,14 @@ class CompanionManager(QObject):
             from audio.playback import stop_audio
             stop_audio()
         except Exception:
-            pass
+            log.warning("Could not stop audio playback", exc_info=True)
         # Some TTS providers also have their own cancel hook
         tts = self._tts
         if tts and hasattr(tts, "stop"):
             try:
                 tts.stop()
             except Exception:
-                pass
+                log.warning("TTS stop hook failed", exc_info=True)
         # Clear any stored lesson so "stop" really means "back to zero"
         self._lesson_steps = []
         self._lesson_step_idx = 0

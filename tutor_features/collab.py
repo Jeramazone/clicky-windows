@@ -31,6 +31,10 @@ import secrets
 import string
 from typing import Callable, Optional
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 
 def generate_code() -> str:
     """6-char human-readable code, e.g. 'BLU-X4F'."""
@@ -85,12 +89,12 @@ class CollabSession:
             try:
                 self._channel.close()
             except Exception:
-                pass
+                log.warning("Closing collab data channel failed", exc_info=True)
         if self._pc:
             try:
                 await self._pc.close()
             except Exception:
-                pass
+                log.warning("Closing collab peer connection failed", exc_info=True)
         self.code = None
         self.peers = []
 

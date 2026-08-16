@@ -22,6 +22,9 @@ from typing import Optional
 import mss
 from PIL import Image
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
 
 FPS = 8
 
@@ -36,6 +39,7 @@ class LessonRecorder:
         self._md_lines: list[str] = []
         self._t0: float = 0.0
         self._out_dir: Optional[Path] = None
+        self._frame_errors = 0
         self.is_recording = False
 
     # ── Lifecycle ───────────────────────────────────────────────────────────
@@ -49,6 +53,7 @@ class LessonRecorder:
             import imageio_ffmpeg   # noqa: F401  (required by imageio[ffmpeg])
             import imageio
         except ImportError:
+            log.warning("Lesson recording unavailable: install imageio[ffmpeg]")
             return None
 
         ts = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
@@ -69,6 +74,7 @@ class LessonRecorder:
         self._md_lines = [f"# Clicky Lesson — {ts}", ""]
         self._t0 = time.monotonic()
         self._stop_evt.clear()
+        self._frame_errors = 0
         self.is_recording = True
 
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -86,12 +92,15 @@ class LessonRecorder:
             try:
                 self._writer.close()
             except Exception:
-                pass
+                log.exception("Closing lesson video writer failed — "
+                              "the MP4 may be truncated")
             self._writer = None
         if self._out_dir:
             (self._out_dir / "transcript.md").write_text(
                 "\n".join(self._md_lines), encoding="utf-8"
             )
+        if self._frame_errors:
+            log.warning("Lesson recording dropped %d frame(s)", self._frame_errors)
         self.is_recording = False
         return self._out_dir
 
@@ -120,7 +129,13 @@ class LessonRecorder:
                     if self._writer is not None:
                         self._writer.append_data(_to_array(img))
                 except Exception:
-                    pass
+                    # Runs FPS times a second — log the first failure loudly and
+                    # the rest at debug so the log stays readable.
+                    if self._frame_errors == 0:
+                        log.warning("Lesson frame capture failed", exc_info=True)
+                    else:
+                        log.debug("Lesson frame capture failed", exc_info=True)
+                    self._frame_errors += 1
                 next_t += interval
                 sleep_left = next_t - time.monotonic()
                 if sleep_left > 0:

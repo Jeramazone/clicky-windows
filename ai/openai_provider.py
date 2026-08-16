@@ -3,7 +3,10 @@ from typing import AsyncIterator, List
 from openai import AsyncOpenAI
 
 from ai.base_provider import BaseLLMProvider, Message
+from clicky_logging import get_logger
 from config import cfg
+
+log = get_logger(__name__)
 
 DEFAULT_MODEL = "gpt-4o"
 MAX_TOKENS = 1024
@@ -54,4 +57,5 @@ class OpenAIProvider(BaseLLMProvider):
             await self._client.models.list()
             return True
         except Exception:
+            log.warning("OpenAI health check failed", exc_info=True)
             return False

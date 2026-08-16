@@ -25,7 +25,10 @@ from pathlib import Path
 from typing import Optional
 
 from audio.stt.base_stt import BaseSTT
+from clicky_logging import get_logger
 from config import cfg
+
+log = get_logger(__name__)
 
 
 # Model size:  tiny / base / small / medium / large
@@ -88,5 +91,6 @@ class WhisperCppSTT(BaseSTT):
         finally:
             try:
                 Path(tmp_path).unlink()
-            except Exception:
-                pass
+            except OSError:
+                log.warning("Could not delete temp WAV %s", tmp_path,
+                            exc_info=True)

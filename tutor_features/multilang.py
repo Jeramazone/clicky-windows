@@ -16,6 +16,10 @@ from __future__ import annotations
 
 import re
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 # ISO 639-1 → (display_name, edge_tts_voice)
 _LANG_VOICE = {
     "en": ("English",   "en-US-AvaNeural"),
@@ -64,13 +68,17 @@ def detect_language(text: str) -> str:
     # try langdetect; fall back gracefully if not installed or text too short
     try:
         from langdetect import detect, DetectorFactory   # type: ignore
+    except ImportError:
+        log.debug("langdetect not installed — assuming English")
+        return "en"
+    try:
         DetectorFactory.seed = 0
         # langdetect is unreliable on very short strings; require ≥ 12 chars
         if len(text.strip()) >= 12:
             code = detect(text).split("-")[0].lower()
             return code if code in _LANG_VOICE else "en"
     except Exception:
-        pass
+        log.debug("Language detection failed — assuming English", exc_info=True)
 
     return "en"
 

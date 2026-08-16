@@ -22,7 +22,9 @@ from urllib.parse import quote_plus, unquote, urlparse, parse_qs
 import httpx
 
 from config import cfg
+from clicky_logging import get_logger
 
+log = get_logger(__name__)
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -46,7 +48,9 @@ async def search(query: str, max_results: int = MAX_PAGES) -> str:
         try:
             return await _tavily(query, max_results)
         except Exception:
-            pass  # fall through to free path
+            # Fall through to the free path, but say why Tavily was skipped.
+            log.warning("Tavily search failed — falling back to free search",
+                        exc_info=True)
 
     return await _free_deep_search(query, max_results)
 
@@ -109,8 +113,9 @@ async def _free_deep_search(query: str, max_results: int) -> str:
         search_tasks = [_ddg_html_search(client, q) for q in sub_queries]
         search_results = await asyncio.gather(*search_tasks, return_exceptions=True)
 
-        for result in search_results:
+        for sub_query, result in zip(sub_queries, search_results):
             if isinstance(result, Exception):
+                log.warning("Sub-query %r failed: %s", sub_query, result)
                 continue
             for title, url in result:
                 if url in seen:
@@ -131,6 +136,8 @@ async def _free_deep_search(query: str, max_results: int) -> str:
 
     parts: list[str] = []
     for i, ((title, url), page) in enumerate(zip(hits, pages), 1):
+        if isinstance(page, Exception):
+            log.warning("Could not fetch %s: %s", url, page)
         body = "" if isinstance(page, Exception) else page
         body = (body or "").strip()[:PAGE_CHAR_BUDGET]
         if not body:
@@ -215,7 +222,7 @@ async def _ddg_html_search(client: httpx.AsyncClient, query: str) -> list[Tuple[
         out: list[Tuple[str, str]] = []
         for match in _RESULT_LINK_RE.finditer(r.text):
             url = _normalize_ddg_url(match.group(1))
-            title = _strip_html(match.group(2)).strip()
+            title = _html_to_text(match.group(2)).strip()
             if url and title:
                 out.append((title, url))
                 if len(out) >= 4:
@@ -226,6 +233,7 @@ async def _ddg_html_search(client: httpx.AsyncClient, query: str) -> list[Tuple[
         try:
             results = list(DDGS().text(query, max_results=6, region="us-en"))
         except Exception:
+            log.warning("DuckDuckGo search failed for %r", query, exc_info=True)
             return []
         out: list[Tuple[str, str]] = []
         for hit in results:
@@ -251,6 +259,7 @@ def _normalize_ddg_url(href: str) -> str:
             if target:
                 return unquote(target)
         except Exception:
+            log.debug("Could not unwrap redirect %r", href, exc_info=True)
             return ""
     if href.startswith("http"):
         return href
@@ -275,6 +284,7 @@ async def _fetch_text(client: httpx.AsyncClient, url: str) -> str:
             return ""
         return _html_to_text(r.text)
     except Exception:
+        log.debug("Page fetch failed for %s", url, exc_info=True)
         return ""
 
 

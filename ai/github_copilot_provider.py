@@ -35,7 +35,9 @@ from typing import AsyncIterator, List, Optional
 import httpx
 
 from ai.base_provider import BaseLLMProvider, Message
+from clicky_logging import get_logger
 
+log = get_logger(__name__)
 
 VSCODE_CLIENT_ID = "Iv1.b507a08c87ecfe98"   # Public VS Code Copilot client id
 DEVICE_CODE_URL  = "https://github.com/login/device/code"
@@ -87,8 +89,9 @@ def _log_login(line: str) -> None:
         from datetime import datetime
         with open(_login_log_path(), "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now().isoformat(timespec='seconds')}] {line}\n")
-    except Exception:
-        pass
+    except OSError:
+        log.warning("Could not write the Copilot login log", exc_info=True)
+    log.info("copilot login: %s", line)
 
 
 async def device_login(open_browser: bool = True,
@@ -129,13 +132,15 @@ async def device_login(open_browser: bool = True,
         try:
             on_code(user_code, verification_uri)
         except Exception:
-            pass
+            log.exception("Copilot device-code callback raised")
 
     if open_browser:
         try:
             webbrowser.open(verification_uri)
         except Exception:
-            pass
+            # The code + URL are still shown in the panel, so this is not fatal.
+            log.warning("Could not open the browser for Copilot login",
+                        exc_info=True)
 
     deadline = time.time() + expires_in
     poll_count = 0
@@ -172,6 +177,8 @@ async def device_login(open_browser: bool = True,
                     print(f"   Found {len(models)} chat models on your seat. "
                           f"Free: {len([m for m in models if m['multiplier']==0])}.")
                 except Exception as e:
+                    log.warning("Could not refresh the Copilot model list",
+                                exc_info=True)
                     print(f"   (Could not refresh model list: {e})")
                 return token
             if body.get("error") == "authorization_pending":
@@ -198,6 +205,8 @@ def load_github_token() -> Optional[str]:
     try:
         return json.loads(p.read_text()).get("access_token")
     except Exception:
+        # Never log the file contents — it holds the token.
+        log.warning("Could not read the stored GitHub token (%s)", p)
         return None
 
 
@@ -311,7 +320,8 @@ def cached_models() -> list[dict]:
             blob = json.loads(p.read_text())
             return blob.get("models", [])
         except Exception:
-            pass
+            log.warning("Unreadable Copilot model cache %s — using fallback", p,
+                        exc_info=True)
     # Conservative fallback — gpt-4o-mini is free across all Copilot tiers
     # historically. The real list will replace this on first successful call.
     return [
@@ -333,6 +343,8 @@ def cache_is_stale() -> bool:
         blob = json.loads(p.read_text())
         return (time.time() - float(blob.get("fetched_at", 0))) > MODEL_CACHE_TTL_SECONDS
     except Exception:
+        log.warning("Unreadable Copilot model cache %s — treating as stale", p,
+                    exc_info=True)
         return True
 
 
@@ -503,6 +515,7 @@ class GitHubCopilotProvider(BaseLLMProvider):
                     try:
                         obj = json.loads(data)
                     except json.JSONDecodeError:
+                        log.debug("Skipped malformed Copilot SSE chunk: %r", data)
                         continue
                     for choice in obj.get("choices", []):
                         delta = choice.get("delta", {})
@@ -516,6 +529,7 @@ class GitHubCopilotProvider(BaseLLMProvider):
                 await self._get_copilot_token(client)
             return True
         except Exception:
+            log.warning("Copilot health check failed", exc_info=True)
             return False
 
 

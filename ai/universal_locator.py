@@ -41,6 +41,9 @@ from typing import Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
 from ai.base_provider import BaseLLMProvider
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
 
 
 # ─── Tunables ─────────────────────────────────────────────────────────────────
@@ -71,8 +74,9 @@ def _load_font(size: int) -> ImageFont.ImageFont:
     for name in ("arialbd.ttf", "arial.ttf", "DejaVuSans-Bold.ttf"):
         try:
             return ImageFont.truetype(name, size)
-        except Exception:
+        except OSError:
             continue
+    log.debug("No TrueType font found — using the PIL default")
     return ImageFont.load_default()
 
 
@@ -119,6 +123,8 @@ def _draw_grid(
                 tw = bbox[2] - bbox[0]
                 th = bbox[3] - bbox[1]
             except Exception:
+                log.debug("Text measurement failed — estimating label size",
+                          exc_info=True)
                 tw, th = font_size * len(label) // 2, font_size
             # Draw filled background pill behind the number
             draw.rectangle(
@@ -160,7 +166,7 @@ def _parse_cell_number(text: str, max_n: int) -> Optional[int]:
                     if 1 <= n <= max_n:
                         return n
         except Exception:
-            pass
+            log.debug("Could not parse grid JSON %r", m.group(0), exc_info=True)
 
     # Fallback: scan integers in order
     for tok in _PARSE_RE.findall(text):
@@ -210,6 +216,7 @@ async def _ask_grid_pick(
             if len("".join(chunks)) > 400:
                 break   # Keep the call short; we only need a small reply
     except Exception:
+        log.warning("Grid-pick request to the LLM failed", exc_info=True)
         return None
 
     reply = "".join(chunks)

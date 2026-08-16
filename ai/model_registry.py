@@ -26,7 +26,9 @@ from typing import Optional
 import httpx
 
 from config import cfg
+from clicky_logging import get_logger
 
+log = get_logger(__name__)
 
 CACHE_TTL_SECONDS = 30 * 24 * 60 * 60   # 30 days
 
@@ -186,7 +188,8 @@ def cached_models(provider: str) -> list[dict]:
             if ms:
                 return ms
         except Exception:
-            pass
+            log.warning("Unreadable model cache %s — using curated list", p,
+                        exc_info=True)
     return list(_FALLBACKS.get(provider, []))
 
 
@@ -198,6 +201,8 @@ def cache_is_stale(provider: str, ttl: int = CACHE_TTL_SECONDS) -> bool:
         blob = json.loads(p.read_text())
         return (time.time() - float(blob.get("fetched_at", 0))) > ttl
     except Exception:
+        log.warning("Unreadable model cache %s — treating as stale", p,
+                    exc_info=True)
         return True
 
 
@@ -223,7 +228,9 @@ async def refresh_all_stale() -> dict[str, int]:
             try:
                 ms = await refresh(provider)
                 results[provider] = len(ms)
-            except Exception as e:
+            except Exception:
+                log.warning("Live model refresh failed for %s", provider,
+                            exc_info=True)
                 results[provider] = -1   # signals failure
     return results
 

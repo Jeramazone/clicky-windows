@@ -6,6 +6,9 @@ import httpx
 from ai.base_provider import BaseLLMProvider, Message
 from ai.ollama_models_registry import is_vision_capable
 from config import cfg
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
 
 
 class OllamaProvider(BaseLLMProvider):
@@ -89,6 +92,7 @@ class OllamaProvider(BaseLLMProvider):
                         if data.get("done"):
                             break
                     except json.JSONDecodeError:
+                        log.debug("Skipped malformed Ollama stream line: %r", line)
                         continue
 
     async def health_check(self) -> bool:
@@ -97,6 +101,8 @@ class OllamaProvider(BaseLLMProvider):
                 r = await client.get(f"{self._base}/api/tags")
                 return r.status_code == 200
         except Exception:
+            log.warning("Ollama health check failed for %s", self._base,
+                        exc_info=True)
             return False
 
     async def list_models(self) -> List[str]:
@@ -107,6 +113,8 @@ class OllamaProvider(BaseLLMProvider):
                 data = r.json()
                 return [m["name"] for m in data.get("models", [])]
         except Exception:
+            log.warning("Could not list Ollama models from %s", self._base,
+                        exc_info=True)
             return []
 
     async def list_models_classified(self) -> dict[str, list[str]]:

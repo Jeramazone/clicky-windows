@@ -18,6 +18,9 @@ from ui.overlay import (
 )
 from hotkey import GlobalHotkeyMonitor, StopHotkey
 from companion_manager import CompanionManager
+from clicky_logging import get_logger, install_excepthooks, setup_logging
+
+log = get_logger(__name__)
 
 
 STATE_TO_CURSOR_MODE = {
@@ -54,6 +57,7 @@ def _copilot_login_flow(tray, panel, manager):
             )
             manager.refresh_copilot_models()
         except Exception as e:
+            log.exception("Copilot device login failed")
             tray.show_notification("Copilot login failed", str(e))
             panel.show_copilot_error(str(e))
 
@@ -61,6 +65,12 @@ def _copilot_login_flow(tray, panel, manager):
 
 
 def main():
+    # Logging first — a tray app has no console, so the log file is the only
+    # place a startup failure can be read from afterwards.
+    path = setup_logging()
+    install_excepthooks()
+    log.info("Clicky starting (log file: %s)", path or "stderr only")
+
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
@@ -190,7 +200,13 @@ def main():
         try:
             os.startfile(path)
         except Exception:
-            subprocess.Popen(["explorer", path])
+            log.warning("os.startfile failed for %s — falling back to explorer",
+                        path, exc_info=True)
+            try:
+                subprocess.Popen(["explorer", path])
+            except Exception as e:
+                log.exception("Could not open journal folder")
+                tray.show_notification("Couldn't open folder", str(e))
     tray.on_journal_open.connect(_open_journal)
 
     # Attach document (drag-drop alternative — file picker)
@@ -201,12 +217,13 @@ def main():
             "", "Documents (*.pdf *.docx *.txt *.md *.csv)"
         )
         if path:
-            ok = manager.attach_document(path)
-            tray.show_notification(
-                "Document Attached",
-                f"{path}\nAsk Clicky about it now." if ok else
-                "Couldn't read that file."
-            )
+            # On failure the manager emits sig_error with the reason, which
+            # already shows a toast — don't double-notify here.
+            if manager.attach_document(path):
+                tray.show_notification(
+                    "Document Attached",
+                    f"{path}\nAsk Clicky about it now.",
+                )
     tray.on_attach_doc.connect(_attach_doc)
 
     def _switch(name: str):
@@ -272,6 +289,7 @@ def main():
         try:
             providers_d = cfg.describe()
         except Exception:
+            log.exception("Could not describe provider config for diagnostics")
             providers_d = {}
         report = []
         report.append(f"Clicky diagnostics — {datetime.datetime.now().isoformat()}")
@@ -305,8 +323,11 @@ def main():
             try:
                 os.startfile(str(out))
             except Exception:
-                pass
+                # The file is saved and its path was shown; opening it is a bonus.
+                log.warning("Could not open diagnostics report %s", out,
+                            exc_info=True)
         except Exception as e:
+            log.exception("Writing diagnostics report failed")
             tray.show_notification("Diagnostics failed", str(e))
     tray.on_diagnostics.connect(_save_diagnostics)
 
@@ -349,8 +370,8 @@ def main():
             wiz = maybe_show_setup_wizard()
             if wiz is not None:
                 _setup_keepalive[0] = wiz   # keep a reference so it isn't GC'd
-    except Exception as e:
-        print(f"[setup-wizard] skipped: {e}")
+    except Exception:
+        log.exception("Setup wizard skipped")
 
     sys.exit(app.exec())
 

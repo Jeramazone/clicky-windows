@@ -15,30 +15,44 @@ import os
 from pathlib import Path
 from typing import Optional
 
+from clicky_logging import get_logger
+
+log = get_logger(__name__)
+
 
 # Ceiling per attachment so we don't blow past LLM context windows.
 MAX_CHARS_PER_DOC = 60_000
 
 
+class DocumentReadError(Exception):
+    """Raised when an attachment cannot be turned into usable text."""
+
+
 def extract_text(path: str | Path) -> str:
-    """Best-effort text extraction. Returns empty string on failure."""
+    """Extract text from an attachment.
+
+    Raises DocumentReadError with a user-readable reason when the document
+    cannot be read, so the caller can tell the user instead of silently
+    attaching nothing.
+    """
     p = Path(path)
     if not p.exists() or not p.is_file():
-        return ""
+        raise DocumentReadError("file not found")
     suf = p.suffix.lower()
 
     if suf in (".txt", ".md", ".csv", ".log", ".py", ".js", ".ts",
                ".json", ".yaml", ".yml", ".html", ".xml", ".sql"):
         try:
             return p.read_text(encoding="utf-8", errors="replace")[:MAX_CHARS_PER_DOC]
-        except Exception:
-            return ""
+        except OSError as e:
+            log.warning("Could not read %s: %s", p, e)
+            raise DocumentReadError(str(e)) from e
 
     if suf == ".pdf":
         try:
             from pypdf import PdfReader   # type: ignore
-        except ImportError:
-            return f"(install `pypdf` to read {p.name})"
+        except ImportError as e:
+            raise DocumentReadError("install `pypdf` to read PDFs") from e
         try:
             reader = PdfReader(str(p))
             chunks = []
@@ -52,28 +66,36 @@ def extract_text(path: str | Path) -> str:
                 total += len(chunk)
                 if total >= MAX_CHARS_PER_DOC:
                     break
-            return "".join(chunks)[:MAX_CHARS_PER_DOC]
+            text = "".join(chunks)[:MAX_CHARS_PER_DOC]
         except Exception as e:
-            return f"(failed to read PDF: {e})"
+            log.exception("PDF extraction failed for %s", p)
+            raise DocumentReadError(f"failed to read PDF: {e}") from e
+        if not text.strip():
+            raise DocumentReadError("no extractable text (scanned PDF?)")
+        return text
 
     if suf in (".docx",):
         try:
             from docx import Document   # type: ignore
-        except ImportError:
-            return f"(install `python-docx` to read {p.name})"
+        except ImportError as e:
+            raise DocumentReadError("install `python-docx` to read .docx") from e
         try:
             doc = Document(str(p))
             text = "\n".join(par.text for par in doc.paragraphs if par.text.strip())
-            return text[:MAX_CHARS_PER_DOC]
         except Exception as e:
-            return f"(failed to read DOCX: {e})"
+            log.exception("DOCX extraction failed for %s", p)
+            raise DocumentReadError(f"failed to read DOCX: {e}") from e
+        if not text.strip():
+            raise DocumentReadError("document contains no text")
+        return text[:MAX_CHARS_PER_DOC]
 
     # Unknown file type — return a summary
     try:
         size_kb = p.stat().st_size / 1024
-        return f"[Unsupported file type: {suf or 'no extension'}, {size_kb:.0f} KB]"
-    except Exception:
-        return ""
+    except OSError as e:
+        log.warning("Could not stat %s: %s", p, e)
+        raise DocumentReadError(str(e)) from e
+    return f"[Unsupported file type: {suf or 'no extension'}, {size_kb:.0f} KB]"
 
 
 def format_for_prompt(filename: str, text: str) -> str:
