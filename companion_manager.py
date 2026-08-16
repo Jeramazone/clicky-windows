@@ -735,8 +735,9 @@ class CompanionManager(QObject):
             self._last_response = clean   # for "say it again"
 
             # Log to knowledge journal (skipped in quiz mode — those Q&As aren't
-            # study material)
-            if self._journal_enabled and not self._quiz_mode:
+            # study material — and for sensitive windows, which the privacy
+            # guard keeps out of persistent storage entirely)
+            if self._journal_enabled and not self._quiz_mode and not sensitive:
                 try:
                     journal.log_qa(
                         question=transcript, answer=clean,

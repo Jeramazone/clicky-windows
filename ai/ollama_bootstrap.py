@@ -172,13 +172,39 @@ def download_ollama_installer(
     return target
 
 
+def verify_installer_signature(path: Path) -> bool:
+    """True if the downloaded installer carries a valid Authenticode signature.
+
+    Returns True on non-Windows hosts (nothing to check against).
+    """
+    if not sys.platform.startswith("win"):
+        return True
+    escaped = str(path).replace("'", "''")
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             f"(Get-AuthenticodeSignature -LiteralPath '{escaped}').Status"],
+            capture_output=True, text=True, timeout=60, shell=False,
+        )
+    except Exception:
+        return False
+    return proc.stdout.strip().lower() == "valid"
+
+
 def run_ollama_installer(path: Path, silent: bool = False) -> int:
     """
     Launch the Ollama installer. Returns the process exit code.
 
     If silent=True we use Ollama's silent install flag (/SILENT). The official
     Ollama installer is an Inno Setup wizard so it accepts the standard flags.
+
+    Refuses to run an executable whose Authenticode signature doesn't validate.
     """
+    if not verify_installer_signature(path):
+        raise RuntimeError(
+            "Refusing to run the Ollama installer: its code signature could not "
+            "be verified. Delete it and install manually from https://ollama.com/download."
+        )
     args: List[str] = [str(path)]
     if silent:
         args.append("/SILENT")

@@ -54,10 +54,14 @@ class GeminiProvider(BaseLLMProvider):
             "generationConfig": {"maxOutputTokens": 1024, "temperature": 0.7},
         }
 
-        url = f"{STREAM_URL.format(model=model)}?alt=sse&key={self._api_key}"
+        # The key goes in a header, never the query string: httpx puts the
+        # full URL in raise_for_status() messages, which Clicky surfaces in the
+        # panel and logs.
+        url = f"{STREAM_URL.format(model=model)}?alt=sse"
+        headers = {"x-goog-api-key": self._api_key or ""}
 
         async with httpx.AsyncClient(timeout=120) as client:
-            async with client.stream("POST", url, json=body) as resp:
+            async with client.stream("POST", url, json=body, headers=headers) as resp:
                 resp.raise_for_status()
                 async for line in resp.aiter_lines():
                     if not line.startswith("data: "):
@@ -79,7 +83,8 @@ class GeminiProvider(BaseLLMProvider):
         try:
             async with httpx.AsyncClient(timeout=5) as client:
                 r = await client.get(
-                    f"https://generativelanguage.googleapis.com/v1beta/models?key={self._api_key}"
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": self._api_key or ""},
                 )
                 return r.status_code == 200
         except Exception:
