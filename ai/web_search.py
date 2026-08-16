@@ -240,6 +240,11 @@ async def _ddg_html_search(client: httpx.AsyncClient, query: str) -> list[Tuple[
     return await asyncio.to_thread(_sync_search)
 
 
+def _strip_html(fragment: str) -> str:
+    """Plain text from a small HTML fragment (result titles carry <b> tags)."""
+    return _WS_RE.sub(" ", unescape(_TAG_RE.sub("", fragment))).strip()
+
+
 def _normalize_ddg_url(href: str) -> str:
     """DDG wraps real URLs in /l/?uddg=<encoded>. Unwrap them."""
     if href.startswith("//"):
