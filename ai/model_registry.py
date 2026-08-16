@@ -17,15 +17,14 @@ because Copilot's flow is more complex (token exchange + per-seat filtering).
 from __future__ import annotations
 
 import asyncio
-import json
-import os
-import time
 from pathlib import Path
 from typing import Optional
 
 import httpx
 
 from config import cfg
+from clicky_utils import json_cache
+from clicky_utils.paths import data_file
 
 
 CACHE_TTL_SECONDS = 30 * 24 * 60 * 60   # 30 days
@@ -53,15 +52,8 @@ _FALLBACKS: dict[str, list[dict]] = {
 }
 
 
-def _data_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    d = Path(base) / "Clicky"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
 def _cache_path(provider: str) -> Path:
-    return _data_dir() / f"models_{provider}.json"
+    return data_file(f"models_{provider}.json")
 
 
 # ─── Per-provider live fetchers ───────────────────────────────────────────────
@@ -178,27 +170,14 @@ _FETCHERS = {
 
 def cached_models(provider: str) -> list[dict]:
     """Read on-disk cache, falling back to a curated list if missing."""
-    p = _cache_path(provider)
-    if p.exists():
-        try:
-            blob = json.loads(p.read_text())
-            ms = blob.get("models", [])
-            if ms:
-                return ms
-        except Exception:
-            pass
+    cached = json_cache.read_value(_cache_path(provider), "models")
+    if cached:
+        return cached
     return list(_FALLBACKS.get(provider, []))
 
 
 def cache_is_stale(provider: str, ttl: int = CACHE_TTL_SECONDS) -> bool:
-    p = _cache_path(provider)
-    if not p.exists():
-        return True
-    try:
-        blob = json.loads(p.read_text())
-        return (time.time() - float(blob.get("fetched_at", 0))) > ttl
-    except Exception:
-        return True
+    return json_cache.is_stale(_cache_path(provider), ttl)
 
 
 async def refresh(provider: str) -> list[dict]:
@@ -210,8 +189,7 @@ async def refresh(provider: str) -> list[dict]:
     if not models:
         # No key → no models. Don't overwrite cache with empty list.
         return cached_models(provider)
-    blob = {"fetched_at": time.time(), "models": models}
-    _cache_path(provider).write_text(json.dumps(blob, indent=2))
+    json_cache.write_value(_cache_path(provider), "models", models)
     return models
 
 

@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sys
 import time
 import webbrowser
@@ -35,6 +34,10 @@ from typing import AsyncIterator, List, Optional
 import httpx
 
 from ai.base_provider import BaseLLMProvider, Message
+from ai.message_builder import openai_messages
+from clicky_utils import json_cache
+from clicky_utils.paths import data_file
+from clicky_utils.streaming import iter_sse_json
 
 
 VSCODE_CLIENT_ID = "Iv1.b507a08c87ecfe98"   # Public VS Code Copilot client id
@@ -59,25 +62,18 @@ EDITOR_PLUGIN  = "copilot-chat/0.23.1"
 USER_AGENT     = "GitHubCopilotChat/0.23.1"
 
 
-def _data_dir() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    d = Path(base) / "Clicky"
-    d.mkdir(parents=True, exist_ok=True)
-    return d
-
-
 def _token_path() -> Path:
-    return _data_dir() / "github_token.json"
+    return data_file("github_token.json")
 
 
 def _models_cache_path() -> Path:
-    return _data_dir() / "copilot_models.json"
+    return data_file("copilot_models.json")
 
 
 # ─── Device-flow login ────────────────────────────────────────────────────────
 
 def _login_log_path() -> Path:
-    return _data_dir() / "copilot_login.log"
+    return data_file("copilot_login.log")
 
 
 def _log_login(line: str) -> None:
@@ -298,20 +294,15 @@ async def refresh_models_to_cache() -> list[dict]:
     raw = await fetch_models_live()
     flat = [_normalise_model(m) for m in raw if m.get("id")]
     flat = [m for m in flat if m["type"] == "chat" and m["picker"]]
-    blob = {"fetched_at": time.time(), "models": flat}
-    _models_cache_path().write_text(json.dumps(blob, indent=2))
+    json_cache.write_value(_models_cache_path(), "models", flat)
     return flat
 
 
 def cached_models() -> list[dict]:
     """Read the cached model list, or return the built-in fallback if missing."""
-    p = _models_cache_path()
-    if p.exists():
-        try:
-            blob = json.loads(p.read_text())
-            return blob.get("models", [])
-        except Exception:
-            pass
+    cached = json_cache.read_value(_models_cache_path(), "models")
+    if cached:
+        return cached
     # Conservative fallback — gpt-4o-mini is free across all Copilot tiers
     # historically. The real list will replace this on first successful call.
     return [
@@ -326,14 +317,7 @@ def cached_models() -> list[dict]:
 
 def cache_is_stale() -> bool:
     """True if the cache is missing or older than MODEL_CACHE_TTL_SECONDS."""
-    p = _models_cache_path()
-    if not p.exists():
-        return True
-    try:
-        blob = json.loads(p.read_text())
-        return (time.time() - float(blob.get("fetched_at", 0))) > MODEL_CACHE_TTL_SECONDS
-    except Exception:
-        return True
+    return json_cache.is_stale(_models_cache_path(), MODEL_CACHE_TTL_SECONDS)
 
 
 def free_model_ids() -> list[str]:
@@ -439,20 +423,15 @@ class GitHubCopilotProvider(BaseLLMProvider):
         # whatever GitHub currently exposes for this seat.
         model = model or pick_default_free_model()
 
-        messages: list[dict] = [{"role": "system", "content": system_prompt}]
-        for msg in history:
-            messages.append({"role": msg.role, "content": msg.content})
-
         # Vision: Copilot's OpenAI-compatible endpoint supports image_url parts
         # on vision-capable models (gpt-4o, gpt-4o-mini). Encode as data URIs.
-        content_parts: list = []
-        for img_b64 in screenshots_b64:
-            content_parts.append({
-                "type": "image_url",
-                "image_url": {"url": f"data:image/jpeg;base64,{img_b64}"},
-            })
-        content_parts.append({"type": "text", "text": user_text})
-        messages.append({"role": "user", "content": content_parts if screenshots_b64 else user_text})
+        messages = openai_messages(
+            user_text,
+            screenshots_b64,
+            history,
+            system_prompt,
+            plain_text_without_images=True,
+        )
 
         async with httpx.AsyncClient(timeout=120) as client:
             tok = await self._get_copilot_token(client)
@@ -494,16 +473,7 @@ class GitHubCopilotProvider(BaseLLMProvider):
                     raise RuntimeError(
                         f"Copilot HTTP {r.status_code}: {snippet}"
                     )
-                async for line in r.aiter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    data = line[6:].strip()
-                    if not data or data == "[DONE]":
-                        continue
-                    try:
-                        obj = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
+                async for obj in iter_sse_json(r):
                     for choice in obj.get("choices", []):
                         delta = choice.get("delta", {})
                         text = delta.get("content")

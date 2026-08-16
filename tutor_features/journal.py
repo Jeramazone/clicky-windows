@@ -19,22 +19,20 @@ Spaced repetition uses the SM-2 lite algorithm:
 
 from __future__ import annotations
 
-import os
 import sqlite3
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+from clicky_utils.paths import data_file
+
 
 _INTERVALS_DAYS = (1, 3, 7, 14, 30, 60, 120)
 
 
 def _db_path() -> Path:
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    d = Path(base) / "Clicky"
-    d.mkdir(parents=True, exist_ok=True)
-    return d / "journal.db"
+    return data_file("journal.db")
 
 
 def _connect() -> sqlite3.Connection:
